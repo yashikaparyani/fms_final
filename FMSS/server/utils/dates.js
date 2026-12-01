@@ -80,6 +80,11 @@ const calendarDate = (value) => {
  * Anything else is an instant, and is resolved in the business zone.
  */
 const toDateKey = (value) => {
+  // Already a key — keep it as given (mirrors client/src/utils/dates.js).
+  if (typeof value === "string" && DATE_KEY.test(value)) {
+    return toDate(value) ? value : "";
+  }
+
   const date = toDate(value);
   if (!date) return "";
 

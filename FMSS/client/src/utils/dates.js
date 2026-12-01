@@ -117,6 +117,14 @@ export const toDate = (value) => {
  * entered at 9pm in Newark files under that day rather than the next one.
  */
 export const toDateKey = (value) => {
+  // Already a key — what a date input hands back — so keep it as typed. Running
+  // it through Intl would drop leading zeros from the year: while somebody types
+  // "2026" the input reports "0002-12-01", Intl formats that as "2-12-01", the
+  // input rejects it and clears itself, and the year can never be entered.
+  if (typeof value === "string" && DATE_KEY.test(value)) {
+    return toDate(value) ? value : "";
+  }
+
   const date = toDate(value);
   if (!date) return "";
 
