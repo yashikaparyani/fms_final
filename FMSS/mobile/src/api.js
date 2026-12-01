@@ -68,6 +68,48 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// ─── Expired sessions ─────────────────────────────────────────────────────────
+// Tokens last 30 days. Once one runs out (or the account is switched off) every
+// request comes back 401, and the dashboard used to report that as "Couldn't
+// reach the server" — so carriers rang the office thinking we were down. Any
+// 401 on a request that carried a token now signs the carrier out instead.
+//
+// /auth/* is left alone: there a 401 means a wrong password (login, change
+// password, delete account), not a dead session.
+let onSessionExpired = null;
+let sessionExpiredFired = false;
+
+export const setSessionExpiredHandler = (handler) => {
+  onSessionExpired = handler;
+  sessionExpiredFired = false;
+};
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const config = error?.config || {};
+    const url = String(config.url || "");
+    const sentToken = Boolean(
+      config.headers?.Authorization || config.headers?.get?.("Authorization"),
+    );
+
+    // The dashboard fires several requests at once; only the first 401 acts.
+    if (
+      status === 401 &&
+      sentToken &&
+      !/(^|\/)auth\//.test(url) &&
+      onSessionExpired &&
+      !sessionExpiredFired
+    ) {
+      sessionExpiredFired = true;
+      onSessionExpired(error.response?.data);
+    }
+
+    return Promise.reject(error);
+  },
+);
+
 /**
  * Run a request, asking again after a pause if the connection dropped.
  *

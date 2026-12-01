@@ -38,6 +38,7 @@ import api, {
   getStoredSession,
   reportClientError,
   saveSession,
+  setSessionExpiredHandler,
   withRetry,
 } from "./src/api";
 import {
@@ -6201,6 +6202,29 @@ export default function App() {
     await clearSession();
     setSession(null);
   };
+
+  // A 401 from the server means this session is over (token past its 30 days,
+  // or the account switched off). Send the carrier back to sign-in and say why,
+  // rather than leaving them on a dashboard that blames the server.
+  useEffect(() => {
+    if (!session) return undefined;
+
+    setSessionExpiredHandler((data) => {
+      const deactivated = data?.code === "ACCOUNT_DEACTIVATED";
+      logout()
+        .catch(() => setSession(null))
+        .finally(() => {
+          Alert.alert(
+            deactivated ? "Account inactive" : "Session expired",
+            deactivated
+              ? data?.message || "This account is no longer active. Please contact the office."
+              : "Your session has expired. Please log in again.",
+          );
+        });
+    });
+
+    return () => setSessionExpiredHandler(null);
+  }, [session]);
 
   if (booting) {
     return (
