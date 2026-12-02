@@ -165,12 +165,44 @@ const availableIn = (ids) => {
  * LoadAudit) or as an ObjectId `loadId` (Bid); a string `loadId` is the
  * human-readable number and is ignored.
  */
-const loadLocationOf = (doc, context) => {
-  const map = context?.loadLocations;
-  if (!map?.size || !doc) return null;
+const loadRefOf = (doc) => {
+  if (!doc) return null;
   const ref = doc.load?._id || doc.load || doc.loadId?._id || doc.loadId;
   if (!ref || !mongoose.isValidObjectId(ref) || typeof ref === "number") return null;
-  return map.get(String(ref)) || null;
+  return String(ref);
+};
+
+const loadLocationOf = (doc, context) => {
+  const map = context?.loadLocations;
+  if (!map?.size) return null;
+  const ref = loadRefOf(doc);
+  return (ref && map.get(ref)) || null;
+};
+
+/**
+ * Look the load's branch up in the database, for a record written while viewing
+ * all locations. There is no single active branch to file it under then, but a
+ * record about a load (a tracking point, a bid, an audit row) plainly belongs to
+ * that load's branch — the same rule Notification applies in its own hooks.
+ * Without this, an admin on "All locations" could not act on a load at all.
+ *
+ * skipTenantScope because the load is named by id, and the viewer's own
+ * locations are exactly what must not decide the answer.
+ */
+const lookupLoadLocations = async (docs) => {
+  const ids = [...new Set(docs.map(loadRefOf).filter(Boolean))];
+  if (!ids.length) return new Map();
+
+  const loads = await mongoose
+    .model("Load")
+    .find({ _id: { $in: ids } })
+    .select("locationId")
+    .setOptions({ skipTenantScope: true })
+    .lean();
+
+  return new Map(
+    loads.filter((l) => l.locationId).map((l) => [String(l._id), l.locationId]),
+  );
 };
 
 const installSharedScope = (schema, { modelName, availability }) => {
@@ -269,7 +301,7 @@ module.exports = function tenantScope(
   // pre("validate") rather than pre("save") so the field is present before
   // required-field validation and before any model's own save hooks run — the
   // loadId hook needs locationId to pick the right counter.
-  schema.pre("validate", function stampLocation() {
+  schema.pre("validate", async function stampLocation() {
     if (this.locationId) return;
 
     const context = getTenantContext();
@@ -279,6 +311,14 @@ module.exports = function tenantScope(
     if (fromLoad) {
       this.locationId = fromLoad;
       return;
+    }
+
+    if (context?.allLocations && loadRefOf(this)) {
+      const found = (await lookupLoadLocations([this])).get(loadRefOf(this));
+      if (found) {
+        this.locationId = found;
+        return;
+      }
     }
 
     // Writes still fail when no location exists — but with a message naming the
@@ -308,7 +348,7 @@ module.exports = function tenantScope(
   // matching stampLocation above: a caller that knows where a record belongs
   // (a notification about a load, filed under that load's location) can write
   // it even while the user is viewing all locations.
-  schema.pre("insertMany", function stampManyLocations(docs) {
+  schema.pre("insertMany", async function stampManyLocations(docs) {
     const unstamped = (docs || []).filter((doc) => !doc.locationId);
     if (!unstamped.length) return;
 
@@ -320,6 +360,14 @@ module.exports = function tenantScope(
       if (fromLoad) doc.locationId = fromLoad;
     }
     if (unstamped.every((doc) => doc.locationId)) return;
+
+    if (context?.allLocations) {
+      const found = await lookupLoadLocations(unstamped.filter((doc) => !doc.locationId));
+      for (const doc of unstamped) {
+        if (!doc.locationId) doc.locationId = found.get(loadRefOf(doc)) || doc.locationId;
+      }
+      if (unstamped.every((doc) => doc.locationId)) return;
+    }
 
     if (context?.noLocations) throw noLocationsYet(`insert ${modelName}`);
     if (context?.allLocations) throw allLocationsIsReadOnly(`insert ${modelName}`);
