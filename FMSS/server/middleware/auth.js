@@ -1,6 +1,10 @@
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
-const { getJwtSecret } = require("../utils/jwtSecret");
+const {
+  attachRenewedToken,
+  readSessionToken,
+  shouldRenew,
+  withinGrace,
+} = require("../utils/sessionToken");
 const { resolveLocation } = require("./location");
 
 const authenticate = async (req, res, next) => {
@@ -11,12 +15,22 @@ const authenticate = async (req, res, next) => {
       return res.status(401).json({ message: "Not authorized, no token" });
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
+    const { decoded, expired } = readSessionToken(token);
 
     const user = await User.findById(decoded.id);
 
     if (!user) {
       return res.status(401).json({ message: "Not authorized, user missing" });
+    }
+
+    // See utils/sessionToken.js: carriers and drivers keep working past expiry
+    // (their installed app cannot pick up a renewed token yet); everyone else
+    // signs in again.
+    if (expired && !withinGrace(decoded, user)) {
+      return res.status(401).json({
+        message: "Your session has expired. Please log in again.",
+        code: "SESSION_EXPIRED",
+      });
     }
 
     // Tokens last 30 days, so revoking access has to be checked here rather than
@@ -30,6 +44,8 @@ const authenticate = async (req, res, next) => {
     }
 
     req.user = user;
+
+    if (shouldRenew(decoded, expired)) attachRenewedToken(res, user);
 
     next();
   } catch (err) {

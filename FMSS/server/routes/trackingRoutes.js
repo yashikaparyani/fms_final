@@ -1,5 +1,4 @@
 const express = require("express");
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const {
   getTrackingSnapshot,
@@ -10,7 +9,7 @@ const {
 } = require("../controllers/trackingController");
 const { protect, authorizeRoles } = require("../middleware/auth");
 const { requireDriverLicense } = require("../middleware/driverCompliance");
-const { getJwtSecret } = require("../utils/jwtSecret");
+const { readSessionToken, withinGrace } = require("../utils/sessionToken");
 
 const router = express.Router();
 
@@ -23,11 +22,26 @@ const protectStream = async (req, res, next) => {
       return res.status(401).json({ message: "Not authorized, no token" });
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
+    // Same rules as middleware/auth.js — see utils/sessionToken.js.
+    const { decoded, expired } = readSessionToken(token);
     req.user = await User.findById(decoded.id);
 
     if (!req.user) {
       return res.status(401).json({ message: "Not authorized, user missing" });
+    }
+
+    if (req.user.isDeleted || req.user.isActive === false) {
+      return res.status(401).json({
+        message: "This account is no longer active.",
+        code: "ACCOUNT_DEACTIVATED",
+      });
+    }
+
+    if (expired && !withinGrace(decoded, req.user)) {
+      return res.status(401).json({
+        message: "Your session has expired. Please log in again.",
+        code: "SESSION_EXPIRED",
+      });
     }
 
     next();

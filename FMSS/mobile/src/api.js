@@ -84,9 +84,33 @@ export const setSessionExpiredHandler = (handler) => {
   sessionExpiredFired = false;
 };
 
+// The server swaps in a fresh token once the current one is a week old (see
+// server/utils/sessionToken.js), so a carrier who keeps using the app is never
+// asked to sign in again. Save it wherever it arrives, error responses included.
+const RENEWED_TOKEN_HEADER = "x-renewed-token";
+
+// Only while signed in: a response that lands after logout must not sign the
+// carrier back in.
+const keepRenewedToken = async (response) => {
+  const renewed = response?.headers?.[RENEWED_TOKEN_HEADER];
+  if (!renewed) return;
+  try {
+    if (await AsyncStorage.getItem(TOKEN_KEY)) {
+      await AsyncStorage.setItem(TOKEN_KEY, String(renewed));
+    }
+  } catch {
+    /* the current token still works for weeks; next response tries again */
+  }
+};
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    keepRenewedToken(response);
+    return response;
+  },
   (error) => {
+    keepRenewedToken(error?.response);
+
     const status = error?.response?.status;
     const config = error?.config || {};
     const url = String(config.url || "");

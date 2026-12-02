@@ -7,10 +7,9 @@ const Address = require("../models/common/Address");
 const FleetOwner = require("../models/FleetOwner");
 const Branch = require("../models/Branch");
 const SignupRequest = require("../models/SignupRequest");
-const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
-const { getJwtSecret } = require("../utils/jwtSecret");
+const { signSessionToken } = require("../utils/sessionToken");
 const { createAddressRef } = require("../utils/addressRef");
 const { resolveAvailability } = require("../utils/availability");
 const { createOneStaff } = require("./staffController");
@@ -34,11 +33,8 @@ const resolveSignupBranch = async (locationId) => {
   return active.length === 1 ? active[0] : null;
 };
 
-const generateToken = (id) => {
-  return jwt.sign({ id }, getJwtSecret(), {
-    expiresIn: "30d",
-  });
-};
+// One place decides how long a session lasts and how it renews.
+const generateToken = (id) => signSessionToken(id);
 
 // @desc Admin creates staff
 // @route POST /api/auth/admin/create-staff

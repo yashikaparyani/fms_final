@@ -15,6 +15,10 @@ const authSlice = createSlice({
       state.api_token = action.payload.api_token;
       state.isAuthenticated = true;
     },
+    // The server sent a fresh token for a session that is still in use.
+    tokenRenewed: (state, action) => {
+      if (state.api_token) state.api_token = action.payload;
+    },
     logout: (state) => {
       state.user = null;
       state.api_token = null;
@@ -25,5 +29,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { loginSuccess, logout } = authSlice.actions;
+export const { loginSuccess, tokenRenewed, logout } = authSlice.actions;
 export default authSlice.reducer;

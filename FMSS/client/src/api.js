@@ -45,9 +45,24 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+// Once a token is a week old the server sends a fresh one on the response (see
+// server/utils/sessionToken.js), so anyone who keeps using the site stays
+// signed in. Swap it in — but only while somebody is signed in, so a response
+// that lands after logout cannot sign them back in.
+const keepRenewedToken = (response) => {
+  const renewed = response?.headers?.["x-renewed-token"];
+  if (!renewed || !localStorage.getItem("api_token")) return;
+  localStorage.setItem("api_token", renewed);
+  store.dispatch({ type: "auth/tokenRenewed", payload: renewed });
+};
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    keepRenewedToken(response);
+    return response;
+  },
   (error) => {
+    keepRenewedToken(error.response);
     if (error.response) {
       if (error.response.status === 401) {
         // ── An expired session, not a refused one ─────────────────────────────
