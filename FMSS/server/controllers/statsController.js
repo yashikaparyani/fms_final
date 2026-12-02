@@ -512,11 +512,16 @@ const getStats = async (req, res) => {
             "loadId pickup drop amount bidStatus winningBid assignedFleetOwner",
         });
 
-      const myRecentBids = myBids.map((bid) => ({
-        ...bid.loadId.toObject(),
-        myBidAmount: bid.amount,
-        myBidStatus: bid.status,
-      }));
+      // A bid outlives its load when the load is deleted, and populate then
+      // hands back null. Skip those rather than let one stale bid take down the
+      // carrier's whole dashboard with a 500.
+      const myRecentBids = myBids
+        .filter((bid) => bid.loadId)
+        .map((bid) => ({
+          ...bid.loadId.toObject(),
+          myBidAmount: bid.amount,
+          myBidStatus: bid.status,
+        }));
 
       return res.json({
         totalBidsPlaced,
